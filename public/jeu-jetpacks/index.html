@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Jetpack Panique</title>
-<meta name="claude:search" content="Jeu d'adresse en chute libre : un bonhomme saute d'un immeuble et tombe à travers un ciel cyan rempli de jetpacks flottants. Chaque jetpack touché s'accroche et le ramène vers des pics au sommet. On se décale à gauche ou à droite pour descendre jusqu'à l'arrivée, à travers des zones de plus en plus difficiles, avec score, étoiles, combos et records.">
+<meta name="claude:search" content="Jeu d'adresse en chute libre : un bonhomme saute d'un immeuble et tombe à travers un ciel cyan rempli de jetpacks flottants. Chaque jetpack touché s'accroche et le ramène vers des pics au sommet. On se décale à gauche ou à droite pour descendre jusqu'à l'arrivée, à travers des zones de plus en plus difficiles, avec 10 niveaux à débloquer (3 étoiles chacun), un mode infini, des combos et des records.">
 <link rel="icon" href="data:,">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #baffff; touch-action: none;
@@ -27,64 +27,131 @@ function resize() {
 }
 window.addEventListener('resize', resize); resize();
 
-// ================= LE NIVEAU (vertical : on tombe vers le bas) =================
-const WALL_L = -520, WALL_R = 520;      // le champ est entre deux immeubles
+// ================= LES NIVEAUX (vertical : on tombe vers le bas) =================
 const SPIKE_Y = -430;                   // les pics, tout en haut
-const BALCONY = { x0: 360, x1: WALL_R, y: 0 };
-const ZONES = [
-  { y: 260,  name: 'Facile',             sub: [],                                                                   d: 132, home: 0  },
-  { y: 1500, name: 'Toujours facile',    sub: ['si tu meurs ici, réessaie'],                                        d: 114, home: 0  },
-  { y: 2800, name: 'Normal',             sub: ['si tu meurs ici, mets 3 étoiles'],                                  d: 100, home: 0  },
-  { y: 4100, name: 'Difficile',          sub: ['si tu meurs ici, mets 4 étoiles'],                                  d: 90,  home: 25 },
-  { y: 5400, name: 'Ultime',             sub: ["si tu es arrivé jusqu'ici, sauvegarde le replay"],                  d: 82,  home: 35 },
-  { y: 6700, name: 'Presque imbattable', sub: ['si tu es arrivé ici, mets 5 étoiles', "mais pourquoi s'arrêter ? l'arrivée", 'est juste après'], d: 76, home: 45 },
+const BALCONY = { y: 0 };
+const JP_W = 24, JP_H = 34;             // taille d'un jetpack
+const G = 900;                          // gravité
+const JP_TIME = 5;                      // un jetpack accroché s'éteint au bout de 5 s
+const AIR = 1300, VX_MAX = 340;         // contrôle gauche/droite
+// textes des zones, comme dans la vidéo
+const ZT = {
+  f:  ['Facile', []],
+  tf: ['Toujours facile', ['si tu meurs ici, réessaie']],
+  n:  ['Normal', ['si tu meurs ici, mets 3 étoiles']],
+  d:  ['Difficile', ['si tu meurs ici, mets 4 étoiles']],
+  u:  ['Ultime', ["si tu es arrivé jusqu'ici, sauvegarde le replay"]],
+  pi: ['Presque imbattable', ['si tu es arrivé ici, mets 5 étoiles', "mais pourquoi s'arrêter ? l'arrivée", 'est juste après']],
+};
+// zones : [texte, hauteur, espacement des jetpacks (plus petit = plus serré), vitesse de poursuite]
+const LEVELS = [
+  { name: 'Premier saut',          desc: 'Pour apprendre à tomber',          zones: [['f', 1100, 165, 0], ['tf', 1100, 145, 0]] },
+  { name: 'Le grand plongeon',     desc: 'Plus long, plus serré',            zones: [['f', 1000, 140, 0], ['tf', 1000, 124, 0], ['n', 1000, 110, 0]] },
+  { name: 'Ça se resserre',        desc: 'Attention aux trous étroits',      zones: [['tf', 1000, 118, 0], ['n', 1000, 104, 0], ['d', 1000, 95, 0]] },
+  { name: 'Ils bougent !',         desc: 'Les jetpacks se balancent',        zones: [['f', 1000, 132, 0], ['n', 1100, 114, 0], ['d', 1100, 104, 0]], move: 45 },
+  { name: 'Les chasseurs',         desc: 'Les jetpacks te foncent dessus',   zones: [['n', 1000, 118, 22], ['d', 1100, 108, 32], ['u', 1100, 100, 40]] },
+  { name: 'Couloir étroit',        desc: 'Les immeubles se rapprochent',     zones: [['tf', 1000, 104, 0], ['n', 1100, 96, 0], ['d', 1100, 90, 15]], wall: 330 },
+  { name: 'Grand vent',            desc: 'Le vent te pousse sur les côtés',  zones: [['n', 1100, 114, 0], ['d', 1100, 102, 20], ['u', 1100, 94, 30]], wind: 380 },
+  { name: 'Super jetpacks',        desc: 'Un seul suffit pour remonter !',   zones: [['n', 1100, 122, 0], ['d', 1100, 110, 20], ['u', 1100, 100, 30]], lift: 1050 },
+  { name: 'Le niveau de la vidéo', desc: 'Le parcours original, en entier', zones: [['f', 1240, 132, 0], ['tf', 1300, 114, 0], ['n', 1300, 100, 0], ['d', 1300, 90, 25], ['u', 1300, 82, 35], ['pi', 1400, 76, 45]], seed: 20261207 },
+  { name: 'Presque imbattable',    desc: 'Tout à la fois. Bonne chance.',    zones: [['d', 1200, 92, 30], ['u', 1300, 84, 40], ['pi', 1400, 78, 50]], move: 35, wind: 260, lift: 640 },
 ];
-const FINISH_Y = 8100;
-const JP_W = 24, JP_H = 34;      // taille d'un jetpack
-const G = 900;                    // gravité
-const LIFT = 560;                 // poussée d'UN jetpack accroché (2 jetpacks > gravité => on remonte)
-const JP_TIME = 5;                // un jetpack accroché s'éteint au bout de 5 s
-const AIR = 1300, VX_MAX = 340;   // contrôle gauche/droite
+// le mode infini : la descente ne s'arrête jamais et devient de plus en plus dure
+const INFINITE = { name: 'Mode infini', desc: 'Descends le plus bas possible !', infinite: true, zones: [] };
+const INF_ID = LEVELS.length;
+const INF_ZONE_H = 1200;
+function infZone(k) {
+  const names = ['f', 'tf', 'n', 'd', 'u', 'pi'];
+  const label = k < names.length ? ZT[names[k]] : ['Profondeur ' + (k * 120) + ' m', ['de plus en plus dur…']];
+  return { y: 260 + k * INF_ZONE_H, name: label[0], sub: k === 5 ? ['si tu es arrivé ici, mets 5 étoiles', '…et continue !'] : label[1],
+    d: Math.max(70, 140 - k * 7), home: Math.min(60, Math.max(0, (k - 2) * 7)), move: k >= 4 ? Math.min(50, (k - 3) * 8) : 0,
+    wind: k >= 7 ? Math.min(380, (k - 6) * 60) : 0 };
+}
+
+let LV = 0, LVL = LEVELS[0];
+let WALL_L = -520, WALL_R = 520, LIFT = 560, ZONES = [], FINISH_Y = 0, JP_LAYOUT = [], STAR_LAYOUT = [], clouds = [];
+let GEN = null; // état du générateur
 
 function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
   t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function zoneIndexAt(y) { let z = -1; for (let i = 0; i < ZONES.length; i++) if (y >= ZONES[i].y) z = i; return z; }
 
-const JP_LAYOUT = [];
-(function gen() {
-  const r = rng(20261207), cell = 60, grid = new Map(), key = (a, b) => a + ',' + b;
-  for (let tries = 0; tries < 60000; tries++) {
+// remplit une tranche de hauteur [yA, yB] avec des jetpacks et des étoiles
+function genRange(yA, yB) {
+  const r = GEN.r, cell = 60, grid = GEN.grid, key = (a, b) => a + ',' + b;
+  const tries = Math.round(60000 * ((yB - yA) / 7800) * (WALL_R / 520));
+  const added = [];
+  for (let t = 0; t < tries; t++) {
     const x = WALL_L + 25 + r() * (WALL_R - WALL_L - 50);
-    const y = ZONES[0].y + 150 + r() * (FINISH_Y - 120 - ZONES[0].y - 150);
+    const y = yA + r() * (yB - yA);
     const zi = zoneIndexAt(y);
     if (zi > 0 && y > ZONES[zi].y - 120 && y < ZONES[zi].y + 160 && Math.abs(x) < 140) continue; // point de reprise
     const d = ZONES[zi].d * (0.92 + r() * 0.16);
     const gx = Math.floor(x / cell), gy = Math.floor(y / cell), span = Math.ceil(d / cell);
     let ok = true;
-    for (let i = -span; i <= span && ok; i++) for (let j = -span; j <= span && ok; j++) {
-      const l = grid.get(key(gx + i, gy + j)); if (!l) continue;
+    for (let a = -span; a <= span && ok; a++) for (let b = -span; b <= span && ok; b++) {
+      const l = grid.get(key(gx + a, gy + b)); if (!l) continue;
       for (const m of l) if ((m.x - x) ** 2 + ((m.y - y) * 0.85) ** 2 < d * d) { ok = false; break; }
     }
     if (!ok) continue;
     const m = { x, y, phase: r() * 6.28, zone: zi };
-    JP_LAYOUT.push(m);
+    JP_LAYOUT.push(m); added.push(m);
     const k = key(gx, gy); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(m);
   }
-})();
-const STAR_LAYOUT = [];
-(function genStars() {
-  const r = rng(777);
-  for (let tries = 0; tries < 9000 && STAR_LAYOUT.length < 90; tries++) {
-    const x = WALL_L + 60 + r() * (WALL_R - WALL_L - 120);
-    const y = ZONES[0].y + 200 + r() * (FINISH_Y - 400 - ZONES[0].y);
+  const rs = GEN.rs, want = Math.round((yB - yA) / 90), from = STAR_LAYOUT.length;
+  for (let t = 0; t < want * 100 && STAR_LAYOUT.length - from < want; t++) {
+    const x = WALL_L + 60 + rs() * (WALL_R - WALL_L - 120);
+    const y = yA + 50 + rs() * (yB - yA - 250);
     let ok = true;
-    for (const m of JP_LAYOUT) if (Math.abs(m.y - y) < 70 && (m.x - x) ** 2 + (m.y - y) ** 2 < 50 * 50) { ok = false; break; }
-    for (const s of STAR_LAYOUT) if ((s.x - x) ** 2 + (s.y - y) ** 2 < 160 * 160) { ok = false; break; }
+    for (const m of added) if (Math.abs(m.y - y) < 70 && (m.x - x) ** 2 + (m.y - y) ** 2 < 50 * 50) { ok = false; break; }
+    for (let k = Math.max(0, STAR_LAYOUT.length - 40); k < STAR_LAYOUT.length && ok; k++) { const st = STAR_LAYOUT[k]; if ((st.x - x) ** 2 + (st.y - y) ** 2 < 160 * 160) ok = false; }
     if (ok) STAR_LAYOUT.push({ x, y });
   }
+  return { added, starsFrom: from };
+}
+
+function loadLevel(i) {
+  LV = i; LVL = i === INF_ID ? INFINITE : LEVELS[i];
+  WALL_R = LVL.wall || 520; WALL_L = -WALL_R; LIFT = LVL.lift || 560;
+  ZONES = []; JP_LAYOUT = []; STAR_LAYOUT = [];
+  GEN = { r: rng(LVL.seed || 1000 + i * 7919), rs: rng(777 + i), grid: new Map(), genTo: 0 };
+  if (LVL.infinite) {
+    ZONES.push(infZone(0), infZone(1), infZone(2));
+    FINISH_Y = 1e9;
+    genRange(ZONES[0].y + 150, ZONES[2].y + INF_ZONE_H); GEN.genTo = ZONES[2].y + INF_ZONE_H;
+  } else {
+    let y = 260;
+    for (const [k, len, d, home] of LVL.zones) { ZONES.push({ y, name: ZT[k][0], sub: ZT[k][1], d, home }); y += len; }
+    FINISH_Y = y;
+    genRange(ZONES[0].y + 150, FINISH_Y - 120);
+  }
+  clouds = [];
+  const rc = rng(42 + i), H = LVL.infinite ? 60000 : FINISH_Y + 300;
+  for (let k = 0; k < H / 120; k++) clouds.push({ x: rc() * 1600 - 800, y: rc() * (H + 800) - 800, s: 0.8 + rc() * 1.2, p: 0.5 + rc() * 0.3 });
+  game.bestScore = progress.best[i] || 0;
+  game.grabs = 0; game.gotStars = new Set();
+  restart(-1);
+}
+// mode infini : on prépare la suite du champ avant que le joueur y arrive
+function extendInfinite() {
+  while (GEN.genTo < P.y + 2600) {
+    const k = ZONES.length; ZONES.push(infZone(k));
+    const yA = GEN.genTo, yB = ZONES[k].y + INF_ZONE_H;
+    const res = genRange(yA, yB); GEN.genTo = yB;
+    for (const m of res.added) jps.push(liveJp(m));
+    for (let j = res.starsFrom; j < STAR_LAYOUT.length; j++) stars.push({ x: STAR_LAYOUT[j].x, y: STAR_LAYOUT[j].y, i: j, got: false });
+  }
+}
+function liveJp(m) { return { x: m.x, y: m.y, ax: m.x, ay: m.y, vx: 0, vy: 0, phase: m.phase, zone: m.zone, chase: false, fuse: -1, dead: false, armed: false }; }
+function curWind() { return LVL.infinite ? (ZONES[Math.max(0, zoneIndexAt(P.y))] || {}).wind || 0 : LVL.wind || 0; }
+
+// ================= PROGRESSION (sauvegardée sur l'appareil) =================
+const progress = (() => {
+  try { const v = JSON.parse(localStorage.getItem('jp_progress')); if (v && v.unlocked) return v; } catch (e) {}
+  return { unlocked: 1, stars: {}, best: {} };
 })();
-const clouds = [];
-{ const r = rng(42); for (let i = 0; i < 70; i++) clouds.push({ x: r() * 1600 - 800, y: r() * 9200 - 800, s: 0.8 + r() * 1.2, p: 0.5 + r() * 0.3 }); }
+function saveProgress() { try { localStorage.setItem('jp_progress', JSON.stringify(progress)); } catch (e) {} }
+function totalStars() { return Object.values(progress.stars).reduce((a, b) => a + b, 0); }
 
 // ================= CONTRÔLES : gauche / droite =================
 const input = { left: false, right: false };
@@ -92,14 +159,24 @@ const held = new Map(); // id -> 'left' | 'right'
 function refresh() { input.left = [...held.values()].includes('left'); input.right = [...held.values()].includes('right'); }
 function press(id, dir) {
   initAudio();
-  if (game.state === 'dead') { if (game.deadT > 0.5) restart(game.checkpoint); return; }
-  if (game.state === 'won') { if (game.wonT > 1.2) restart(-1); return; }
+  if (game.state === 'menu') return;
+  if (game.state === 'dead') { if (game.deadT > 0.5) { if (LVL.infinite) fullRestart(); else restart(game.checkpoint); } return; }
+  if (game.state === 'won') { if (game.wonT > 1.2) { if (LV + 1 < LEVELS.length) loadLevel(LV + 1); else openMenu(); } return; }
   held.set(id, dir); refresh();
 }
 function release(id) { held.delete(id); refresh(); }
 const KEYDIR = { ArrowLeft: 'left', KeyA: 'left', KeyQ: 'left', ArrowRight: 'right', KeyD: 'right' };
 window.addEventListener('keydown', e => {
-  if (e.code === 'KeyR') { restart(-1); return; }
+  if (game.state === 'menu') {
+    initAudio();
+    const n = /^Digit(\d)$/.exec(e.code);
+    if (n) { const k = (+n[1] + 9) % 10; if (k < progress.unlocked) loadLevel(k); }
+    if (e.code === 'KeyI') loadLevel(INF_ID);
+    if (e.code === 'Enter' || e.code === 'Space') loadLevel(Math.min(progress.unlocked, LEVELS.length) - 1);
+    return;
+  }
+  if (e.code === 'Escape') { openMenu(); return; }
+  if (e.code === 'KeyR') { fullRestart(); return; }
   if (e.code === 'KeyM') { toggleMute(); return; }
   if (e.metaKey || e.ctrlKey || e.altKey || e.code === 'Tab' || /^F\d/.test(e.code)) return;
   e.preventDefault();
@@ -111,7 +188,9 @@ const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 cv.addEventListener('pointerdown', e => {
   e.preventDefault(); initAudio();
   if (btnHit(muteBtnRect(), e.clientX, e.clientY)) { toggleMute(); return; }
-  if (btnHit(homeBtnRect(), e.clientX, e.clientY)) { restart(-1); return; }
+  if (game.state === 'menu') { for (const c of menuCards) if (c.ok && btnHit(c, e.clientX, e.clientY)) loadLevel(c.i); return; }
+  if (btnHit(menuBtnRect(), e.clientX, e.clientY)) { openMenu(); return; }
+  if (btnHit(homeBtnRect(), e.clientX, e.clientY)) { fullRestart(); return; }
   press('p' + e.pointerId, e.clientX < VW / 2 ? 'left' : 'right');
 });
 cv.addEventListener('pointermove', e => { const id = 'p' + e.pointerId; if (held.has(id)) { held.set(id, e.clientX < VW / 2 ? 'left' : 'right'); refresh(); } });
@@ -156,9 +235,9 @@ function blip(f, d, vol, type) {
 function winSound() { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => blip(f, 0.35, 0.16, 'triangle'), i * 130)); }
 
 // ================= ÉTAT =================
-const game = { state: 'ready', time: 0, deaths: +(localStorage.getItem('jp_deaths') || 0), checkpoint: -1, zoneScore: 0,
+const game = { state: 'menu', grabs: 0, gotStars: new Set(), wind: 0, earned: [false, false, false], time: 0, deaths: +(localStorage.getItem('jp_deaths') || 0), checkpoint: -1, zoneScore: 0,
   deadT: 0, wonT: 0, shake: 0, invuln: 0, score: 0, combo: 0, comboT: 0, deepest: 0,
-  bestScore: +(localStorage.getItem('jp_best') || 0), newBestScore: false, slow: 0, popups: [] };
+  bestScore: 0, newBestScore: false, slow: 0, popups: [] };
 let P, jps, stars, particles, debris, cam;
 
 function makePlayer(x, y) {
@@ -177,10 +256,10 @@ function bodyPts(p) {
   return { up, fw, hip: at(-14, 0), neck: at(14, 0), shoulder: at(11, 0), head: at(25, 1), chest: at(4, 0) };
 }
 
+function fullRestart() { game.grabs = 0; game.gotStars = new Set(); restart(-1); }
 function restart(fromZone) {
-  jps = JP_LAYOUT.map(m => ({ x: m.x, y: m.y, ax: m.x, ay: m.y, vx: 0, vy: 0, phase: m.phase, zone: m.zone,
-    chase: false, fuse: -1, dead: false, armed: false }));
-  stars = STAR_LAYOUT.map(s => ({ x: s.x, y: s.y, got: false }));
+  jps = JP_LAYOUT.map(liveJp);
+  stars = STAR_LAYOUT.map((s, i) => ({ x: s.x, y: s.y, i, got: game.gotStars.has(i) }));
   particles = []; debris = []; game.popups = [];
   game.combo = 0; game.comboT = 0; game.slow = 0; game.cause = '';
   if (fromZone >= 0) {
@@ -188,7 +267,7 @@ function restart(fromZone) {
     P = makePlayer(0, z.y + 20); P.vy = 60;
     game.state = 'fly'; game.invuln = 1.2; game.score = game.zoneScore;
   } else {
-    P = makePlayer(445, BALCONY.y - 38);
+    P = makePlayer(WALL_R - 75, BALCONY.y - 38);
     game.state = 'ready'; game.time = 0; game.checkpoint = -1; game.invuln = 0; game.score = 0; game.zoneScore = 0;
   }
   game.deepest = P.y;
@@ -225,10 +304,15 @@ function explode(x, y, power, chain) {
 }
 function popup(x, y, text, color) { game.popups.push({ x, y, text, color, age: 0 }); }
 function saveBestScore() {
-  if (game.score > game.bestScore) { game.bestScore = Math.floor(game.score); game.newBestScore = true; localStorage.setItem('jp_best', game.bestScore); }
+  if (game.score > game.bestScore) { game.bestScore = Math.floor(game.score); game.newBestScore = true; progress.best[LV] = game.bestScore; saveProgress(); }
   else game.newBestScore = false;
 }
-function attachPos(at) { return at.limb >= 0 ? P.limbs[at.limb].p2 : bodyPts(P).chest; }
+// un jetpack reste collé à l'endroit exact où il a touché : un bout de bras/jambe, ou un point du torse
+function attachPos(at) {
+  if (at.limb >= 0) { const q = P.limbs[at.limb][at.pt]; return { x: q.x + at.off, y: q.y }; }
+  const s = Math.sin(P.a), c = Math.cos(P.a);
+  return { x: P.x + s * at.u + c * (at.f + at.off), y: P.y - c * at.u + s * (at.f + at.off) };
+}
 
 function killPlayer() {
   if (game.state !== 'fly') return;
@@ -247,9 +331,16 @@ function killPlayer() {
   P.attached = [];
   explode(P.x, SPIKE_Y + 30, 0.7, false);
 }
+function openMenu() { game.state = 'menu'; held.clear(); refresh(); }
 function win() {
-  game.state = 'won'; game.wonT = 0; winSound();
+  game.state = 'won'; game.wonT = 0; winSound(); game.starSnd0 = game.starSnd1 = game.starSnd2 = false;
   game.score += 1000; saveBestScore();
+  // les 3 étoiles du niveau
+  game.earned = [true, game.gotStars.size >= Math.ceil(STAR_LAYOUT.length / 2), game.grabs <= 1];
+  const n = game.earned.filter(Boolean).length;
+  progress.stars[LV] = Math.max(progress.stars[LV] || 0, n);
+  progress.unlocked = Math.max(progress.unlocked, Math.min(LEVELS.length, LV + 2));
+  saveProgress();
   const cols = ['#ff4d4d', '#ffd23f', '#3ec1ff', '#7cff6b', '#ff7ae0', '#ffffff'];
   for (let i = 0; i < 160; i++) particles.push({ t: 'confetti', x: P.x + (Math.random() - .5) * 700, y: P.y - 500 - Math.random() * 300,
     vx: (Math.random() - .5) * 200, vy: Math.random() * 100, a: Math.random() * 6, w: (Math.random() - .5) * 12,
@@ -258,6 +349,8 @@ function win() {
 
 // ================= MISE À JOUR =================
 function step(dt) {
+  if (game.state === 'menu') return;
+  if (LVL.infinite && game.state === 'fly') extendInfinite();
   if (game.state === 'fly') game.time += dt;
   if (game.invuln > 0) game.invuln -= dt;
   game.shake = Math.max(0, game.shake - dt * 2.2);
@@ -268,6 +361,13 @@ function step(dt) {
     const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
     P.vx += dir * AIR * dt;
     P.vx -= P.vx * (dir ? 0.6 : 2.2) * dt;
+    const wa = curWind();
+    if (wa) {
+      game.wind = wa * Math.sin(game.time * 0.45 + Math.sin(game.time * 1.1) * 1.5);
+      P.vx += game.wind * dt;
+      if (Math.random() < dt * 30) particles.push({ t: 'wind', x: cam.x - Math.sign(game.wind) * 500 + (Math.random() - .5) * 200, y: cam.y + (Math.random() - .5) * 900,
+        vx: game.wind * 2.2, vy: 0, life: 1.2, age: 0 });
+    } else game.wind = 0;
     P.vx = Math.max(-VX_MAX, Math.min(VX_MAX, P.vx));
     let ay = G, legs = 0;
     for (const at of P.attached) {
@@ -305,7 +405,7 @@ function step(dt) {
     for (const st of stars) {
       if (st.got || Math.abs(st.y - P.y) > 40) continue;
       if ((st.x - P.x) ** 2 + (st.y - P.y) ** 2 < 36 * 36) {
-        st.got = true; const v = 50 * (1 + game.combo); game.score += v;
+        st.got = true; game.gotStars.add(st.i); const v = 50 * (1 + game.combo); game.score += v;
         popup(st.x, st.y - 20, '+' + v, '#e0a800'); blip(880, 0.12, 0.12, 'triangle');
         for (let i = 0; i < 12; i++) { const a = i / 12 * 6.28; particles.push({ t: 'spark', x: st.x, y: st.y, vx: Math.cos(a) * 180, vy: Math.sin(a) * 180, life: 0.4, age: 0 }); }
       }
@@ -330,28 +430,39 @@ function step(dt) {
       if (!m.chase && d < 200) m.chase = true;
       if (m.chase && d > 0.1) { m.vx += (dx / d * home - m.vx) * dt * 1.5; m.vy += (dy / d * home - m.vy) * dt * 1.5; }
     } else if (m.chase) { m.vx *= 1 - dt; m.vy *= 1 - dt; }
-    if (!m.chase) { m.vx = (m.ax - m.x) * 2; m.vy = (m.ay + Math.sin(m.phase) * 5 - m.y) * 2; }
+    const mv = ZONES[m.zone].move || LVL.move || 0;
+    if (!m.chase) { m.vx = (m.ax + (mv ? Math.sin(m.phase * 0.8) * mv : 0) - m.x) * 2; m.vy = (m.ay + Math.sin(m.phase) * 5 - m.y) * 2; }
     m.x += m.vx * dt; m.y += m.vy * dt;
   }
 
-  // contact -> le jetpack s'accroche
+  // contact -> le jetpack se colle au corps, à l'endroit touché
   if (game.state === 'fly' && game.invuln <= 0) {
     const b = bodyPts(P);
-    const probes = [[-1, P.x, P.y, 9], [-1, b.neck.x, b.neck.y, 7], [-1, b.hip.x, b.hip.y, 7], [-1, b.head.x, b.head.y, 8]];
-    P.limbs.forEach((l, i) => probes.push([i, l.p2.x, l.p2.y, 4], [i, l.p1.x, l.p1.y, 4]));
+    const probes = [];
+    // torse (de la hanche au cou) et tête
+    for (let u = -14; u <= 14; u += 7) probes.push({ limb: -1, u, x: P.x + b.up.x * u, y: P.y + b.up.y * u, r: 8 });
+    probes.push({ limb: -1, u: 25, x: b.head.x, y: b.head.y, r: 9 });
+    // bras et jambes, sur toute leur longueur
+    P.limbs.forEach((l, i) => {
+      const a = l.arm ? b.shoulder : b.hip;
+      for (const [A, B, pt] of [[a, l.p1, 'p1'], [l.p1, l.p2, 'p2']])
+        for (const k of [0.34, 0.67, 1]) probes.push({ limb: i, pt: k < 0.5 && pt === 'p2' ? 'p1' : pt, x: A.x + (B.x - A.x) * k, y: A.y + (B.y - A.y) * k, r: 4.5 });
+    });
     for (const m of jps) {
-      if (m.dead || m.fuse >= 0 || Math.abs(m.x - P.x) > 80 || Math.abs(m.y - P.y) > 80) continue;
-      for (const [limb, x, y, r] of probes) {
-        if (Math.abs(m.x - x) < JP_W / 2 + r && Math.abs(m.y - y) < JP_H / 2 + r) {
+      if (m.dead || m.fuse >= 0 || Math.abs(m.x - P.x) > 90 || Math.abs(m.y - P.y) > 90) continue;
+      for (const q of probes) {
+        if (Math.abs(m.x - q.x) < JP_W / 2 + q.r && m.y - 17 - q.r < q.y && q.y < m.y + 19 + q.r) {
           m.dead = true;
-          const used = new Set(P.attached.map(a => a.limb));
-          const where = !used.has(limb) ? limb : ([3, 0, 2, 1, -1].find(k => !used.has(k)) ?? limb);
-          P.attached.push({ limb: where, t: JP_TIME });
+          const same = P.attached.filter(at => at.limb === q.limb && (q.limb >= 0 ? at.pt === q.pt : Math.abs(at.u - q.u) < 8)).length;
+          const off = same ? (same % 2 ? 1 : -1) * Math.ceil(same / 2) * 14 : 0;
+          const at = { limb: q.limb, pt: q.pt, u: q.u, f: q.limb < 0 ? Math.max(-10, Math.min(10, m.x - q.x)) * 0.5 : 0, off, t: JP_TIME };
+          P.attached.push(at); game.grabs++;
           game.combo = 0; game.comboT = 0;
-          game.shake = Math.min(1, game.shake + 0.25);
-          blip(170, 0.2, 0.12, 'sawtooth');
+          game.shake = Math.min(1, game.shake + 0.3);
+          particles.push({ t: 'ring', x: q.x, y: q.y, r: 6, life: 0.25, age: 0 });
+          blip(170, 0.2, 0.12, 'sawtooth'); blip(90, 0.1, 0.12, 'square');
           const n = P.attached.length;
-          popup(m.x, m.y - 28, n >= 3 ? 'AÏE AÏE AÏE !' : n === 2 ? 'Oh non… ça remonte !' : 'Accroché !', n >= 2 ? '#e0301e' : '#222');
+          popup(m.x, m.y - 28, n >= 3 ? 'AÏE AÏE AÏE !' : n === 2 ? 'Oh non… ça remonte !' : 'Collé !', n >= 2 ? '#e0301e' : '#222');
           break;
         }
       }
@@ -409,13 +520,14 @@ function updateLimbs(dt) {
   const g = 500 * dt * dt;
   P.limbs.forEach((l, i) => {
     const anchor = l.arm ? b.shoulder : b.hip;
-    const pulled = P.attached.some(a => a.limb === i);
+    const pulledPts = P.attached.filter(a => a.limb === i).map(a => a.pt);
+    const pulled = pulledPts.length > 0;
     for (const q of [l.p1, l.p2]) {
       const vx = (q.x - q.ox) * 0.9, vy = (q.y - q.oy) * 0.9;
       q.ox = q.x; q.oy = q.y;
       // l'air "relève" les membres pendant la chute
       const drag = game.state === 'fly' ? -P.vy * 0.0009 : 0;
-      q.x += vx; q.y += vy + g + drag - (pulled && q === l.p2 ? 3200 * dt * dt : 0);
+      q.x += vx; q.y += vy + g + drag - (pulledPts.includes(q === l.p1 ? 'p1' : 'p2') ? 3200 * dt * dt : 0);
     }
     if (game.state === 'ready') {
       const off = l.arm ? (l.front ? -6 : 6) : (l.front ? -4 : 4);
@@ -494,7 +606,12 @@ function drawPlayer(t) {
   drawLimb(b.hip.x, b.hip.y, P.limbs[2], SUIT, 8.5, '#1d1d1d');
   drawLimb(b.shoulder.x, b.shoulder.y, P.limbs[3], SUIT_L, 7, '#f0c29a');
   ctx.globalAlpha = 1;
-  for (const at of P.attached) { const q = attachPos(at); drawJetpack(q.x, q.y - 6, t, at.t * 3, 'on'); }
+  // jetpacks collés : le réservoir couvre le point de contact, une sangle noire le tient
+  for (const at of P.attached) {
+    const q = attachPos(at);
+    drawJetpack(q.x, q.y, t, at.t * 3, 'on');
+    ctx.strokeStyle = '#1a1a1a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(q.x - 13, q.y - 4, 26, 8, 3); ctx.stroke();
+  }
 }
 function drawDebris(d) {
   if (d.kind === 'head') { drawHead(d.x, d.y, d.a, true); return; }
@@ -539,6 +656,7 @@ function txt(s, x, y, size, weight, outline) {
 function draw(t) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#baffff'; ctx.fillRect(0, 0, cv.width, cv.height);   // le cyan de la vidéo
+  if (game.state === 'menu') { drawMenu(t); return; }
   Z = viewScale();
   const sx = (Math.random() - 0.5) * game.shake * 16 * DPR, sy = (Math.random() - 0.5) * game.shake * 16 * DPR;
   const ox = cv.width / 2 - cam.x * Z + sx, oy = cv.height / 2 - cam.y * Z + sy;
@@ -568,10 +686,11 @@ function draw(t) {
   drawBuilding(WALL_L - 420, WALL_L, Math.max(vy0, SPIKE_Y), Math.min(vy1, FINISH_Y + 300));
   // balcon de départ
   if (vy0 < 100) {
-    ctx.fillStyle = '#2a2b2d'; ctx.fillRect(BALCONY.x0, BALCONY.y, BALCONY.x1 - BALCONY.x0, 12);
+    const bx0 = WALL_R - 160, bx1 = WALL_R;
+    ctx.fillStyle = '#2a2b2d'; ctx.fillRect(bx0, BALCONY.y, bx1 - bx0, 12);
     ctx.strokeStyle = '#8a8c8f'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(BALCONY.x0, BALCONY.y - 58); ctx.lineTo(BALCONY.x1, BALCONY.y - 58); ctx.stroke();
-    for (let x = BALCONY.x0 + 2; x < BALCONY.x1; x += 16) { ctx.beginPath(); ctx.moveTo(x, BALCONY.y); ctx.lineTo(x, BALCONY.y - 58); ctx.stroke(); }
+    ctx.beginPath(); ctx.moveTo(bx0, BALCONY.y - 58); ctx.lineTo(bx1, BALCONY.y - 58); ctx.stroke();
+    for (let x = bx0 + 2; x < bx1; x += 16) { ctx.beginPath(); ctx.moveTo(x, BALCONY.y); ctx.lineTo(x, BALCONY.y - 58); ctx.stroke(); }
   }
   // arrivée : sol en damier + drapeau
   if (vy1 > FINISH_Y - 50) {
@@ -597,6 +716,7 @@ function draw(t) {
     if (p.t === 'fire') { ctx.fillStyle = `rgba(255,${120 + 120 * k | 0},40,${k})`; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (0.5 + k), 0, 6.28); ctx.fill(); }
     else if (p.t === 'shard') { ctx.fillStyle = `rgba(30,30,32,${Math.min(1, k * 2)})`; ctx.fillRect(p.x - p.r / 2, p.y - p.r / 2, p.r, p.r); }
     else if (p.t === 'ring') { ctx.strokeStyle = `rgba(255,255,255,${0.8 * k})`; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.28); ctx.stroke(); }
+    else if (p.t === 'wind') { ctx.strokeStyle = `rgba(255,255,255,${0.7 * k})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 0.12, p.y); ctx.stroke(); }
     else if (p.t === 'spark') { ctx.fillStyle = `rgba(255,200,40,${k})`; ctx.beginPath(); ctx.arc(p.x, p.y, 3 * k + 1, 0, 6.28); ctx.fill(); }
     else if (p.t === 'confetti') { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.a); ctx.fillStyle = p.c; ctx.fillRect(-4, -2, 8, 4); ctx.restore(); }
   }
@@ -607,17 +727,18 @@ function draw(t) {
   ctx.globalAlpha = 1;
   drawHUD();
 }
-function drawStar(x, y, r, t) {
+function drawStar(x, y, r, t, dim) {
   ctx.save(); ctx.translate(x, y); ctx.rotate(Math.sin(t * 2 + x) * 0.3);
   ctx.beginPath();
   for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5 - Math.PI / 2, rr = i % 2 ? r * 0.45 : r; ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
-  ctx.closePath(); ctx.fillStyle = '#ffd23f'; ctx.fill(); ctx.strokeStyle = '#b8860b'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.closePath(); ctx.fillStyle = dim ? 'rgba(255,255,255,0.18)' : '#ffd23f'; ctx.fill(); ctx.strokeStyle = dim ? 'rgba(255,255,255,0.5)' : '#b8860b'; ctx.lineWidth = 2; ctx.stroke();
   ctx.restore();
 }
 
 function fmt(s) { const m = Math.floor(s / 60), r = s - m * 60; return (m ? m + ':' + (r < 10 ? '0' : '') : '') + r.toFixed(1) + (m ? '' : ' s'); }
 function muteBtnRect() { return { x: VW - 50, y: 10, w: 40, h: 40 }; }
 function homeBtnRect() { return { x: VW - 96, y: 10, w: 40, h: 40 }; }
+function menuBtnRect() { return { x: VW - 142, y: 10, w: 40, h: 40 }; }
 function btnHit(r, x, y) { return x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h; }
 function roundBtn(r, label) {
   ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 10); ctx.fill();
@@ -627,13 +748,16 @@ function roundBtn(r, label) {
 function drawHUD() {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   // barre de profondeur (verticale, à gauche)
-  const bh = Math.min(300, VH - 200), bx = 14, by = 90;
+  const bh = LVL.infinite ? 0 : Math.min(300, VH - 200), bx = 14, by = 90;
+  if (LVL.infinite) { ctx.textAlign = 'left'; ctx.fillStyle = '#000'; txt('⬇ ' + Math.max(0, Math.floor(game.deepest / 10)) + ' m', 14, 96, 18, 700, '#fff'); }
+  else {
   ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.roundRect(bx, by, 10, bh, 5); ctx.fill();
   const prog = Math.max(0, Math.min(1, P.y / FINISH_Y));
   ctx.fillStyle = '#ff9f1c'; ctx.beginPath(); ctx.roundRect(bx, by, 10, Math.max(10, bh * prog), 5); ctx.fill();
   ctx.fillStyle = 'rgba(255,255,255,0.9)';
   for (const zz of ZONES) ctx.fillRect(bx - 2, by + bh * zz.y / FINISH_Y, 14, 2);
   ctx.fillStyle = '#000'; ctx.textAlign = 'center'; txt('🏁', bx + 5, by + bh + 20, 14);
+  }
 
   ctx.textAlign = 'left'; ctx.fillStyle = '#000';
   txt(Math.floor(game.score).toString(), 14, 40, 30, 700, '#fff');
@@ -648,15 +772,22 @@ function drawHUD() {
     txt('🚀 x' + n + (n >= 2 ? ' : tu remontes !' : ''), VW / 2, 84, 20, 700, '#fff');
   }
   roundBtn(homeBtnRect(), '↺');
+  roundBtn(menuBtnRect(), '☰');
+  ctx.textAlign = 'right'; ctx.fillStyle = '#000';
+  txt(LVL.infinite ? 'Mode infini' : 'Niveau ' + (LV + 1) + ' · ' + LVL.name, VW - 10, 70, 13, 700, '#fff');
+  if (game.state === 'fly' && Math.abs(game.wind) > 60) {
+    ctx.textAlign = 'center'; ctx.fillStyle = '#1d4ed8';
+    txt('Vent ' + (game.wind > 0 ? '→' : '←'), VW / 2, 110, 18, 700, '#fff');
+  }
   roundBtn(muteBtnRect(), muted ? '🔇' : '🔊');
 
   if (game.state === 'ready') {
     const w = Math.min(470, VW - 24), h = 168, x = (VW - w) / 2, y = VH - h - 24;
     ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.beginPath(); ctx.roundRect(x, y, w, h, 16); ctx.fill();
     ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
-    txt('JETPACK PANIQUE', VW / 2, y + 38, 28, 700);
-    txt('Tombe jusqu\'en bas sans toucher les jetpacks :', VW / 2, y + 68, 15);
-    txt('ils s\'accrochent et te ramènent vers les pics !', VW / 2, y + 88, 15);
+    txt(LVL.infinite ? 'Mode infini' : 'Niveau ' + (LV + 1) + ' : ' + LVL.name, VW / 2, y + 36, Math.min(26, VW / 17), 700);
+    txt(LVL.desc, VW / 2, y + 62, 15, 700);
+    txt('Les jetpacks se collent à toi et t\'emportent vers les pics !', VW / 2, y + 88, 14);
     txt(isTouch ? 'Touche à gauche / à droite pour te décaler' : '← → pour te décaler', VW / 2, y + 116, 15, 700);
     ctx.globalAlpha = 0.6 + 0.4 * Math.sin(performance.now() / 180);
     txt(isTouch ? "Touche l'écran pour sauter" : 'Appuie sur une touche pour sauter', VW / 2, y + 148, 17, 700);
@@ -668,10 +799,12 @@ function drawHUD() {
     ctx.globalAlpha = a; ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
     txt('EMPALÉ SUR LES PICS !', VW / 2, VH / 2 - 50, Math.min(42, VW / 13), 700);
     const zn = game.checkpoint >= 0 ? ZONES[game.checkpoint].name : 'avant la première zone';
-    txt('Zone atteinte : ' + zn + '  (' + Math.round(game.deepest / FINISH_Y * 100) + ' %)', VW / 2, VH / 2 - 12, 17);
+    if (LVL.infinite) txt('Profondeur atteinte : ' + Math.floor(game.deepest / 10) + ' m', VW / 2, VH / 2 - 12, 17);
+    else txt('Zone atteinte : ' + zn + '  (' + Math.round(game.deepest / FINISH_Y * 100) + ' %)', VW / 2, VH / 2 - 12, 17);
     txt('Score : ' + Math.floor(game.score) + (game.newBestScore ? '  🏆 NOUVEAU RECORD !' : '   (record : ' + game.bestScore + ')'), VW / 2, VH / 2 + 22, 21, 700);
     ctx.globalAlpha = a * (0.6 + 0.4 * Math.sin(performance.now() / 180));
-    txt((isTouch ? 'Touche' : 'Appuie') + ' pour réessayer' + (game.checkpoint >= 0 ? ' depuis « ' + ZONES[game.checkpoint].name + ' »' : ''), VW / 2, VH / 2 + 64, 18, 700);
+    txt((isTouch ? 'Touche' : 'Appuie') + ' pour réessayer' + (LVL.infinite ? '' : game.checkpoint >= 0 ? ' depuis « ' + ZONES[game.checkpoint].name + ' »' : ''), VW / 2, VH / 2 + 64, 18, 700);
+    ctx.globalAlpha = a; txt('☰ : choisir un autre niveau', VW / 2, VH / 2 + 112, 13);
     ctx.globalAlpha = a; txt('↺ en haut à droite (ou R) : recommencer du début', VW / 2, VH / 2 + 92, 13);
     ctx.globalAlpha = 1;
   }
@@ -679,16 +812,66 @@ function drawHUD() {
     const a = Math.min(1, (game.wonT - 0.6) * 3);
     ctx.fillStyle = `rgba(0,0,0,${0.35 * a})`; ctx.fillRect(0, 0, VW, VH);
     ctx.globalAlpha = a; ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
-    txt('TU AS RÉUSSI ! 🏁', VW / 2, VH / 2 - 40, Math.min(44, VW / 11), 700);
-    txt('Score : ' + Math.floor(game.score) + '   •   Temps : ' + fmt(game.time), VW / 2, VH / 2, 21, 700);
-    if (game.newBestScore) { ctx.fillStyle = '#ffd23f'; txt('Nouveau record !', VW / 2, VH / 2 + 32, 21, 700); ctx.fillStyle = '#fff'; }
-    txt(isTouch ? "Touche l'écran pour rejouer" : 'Appuie pour rejouer', VW / 2, VH / 2 + 70, 16);
+    txt('NIVEAU ' + (LV + 1) + ' RÉUSSI ! 🏁', VW / 2, VH / 2 - 120, Math.min(40, VW / 12), 700);
+    const labels = ['Arriver en bas', 'Ramasser la moitié des étoiles (' + game.gotStars.size + '/' + STAR_LAYOUT.length + ')', 'Max 1 jetpack collé (' + game.grabs + ')'];
+    for (let k = 0; k < 3; k++) {
+      const shown = game.wonT > 0.9 + k * 0.35, ok = game.earned[k] && shown;
+      if (ok && !game['starSnd' + k]) { game['starSnd' + k] = true; blip(660 + k * 220, 0.2, 0.15, 'triangle'); }
+      drawStar(VW / 2 - 70 + k * 70, VH / 2 - 60, ok ? 24 : 18, 0, !ok);
+      ctx.fillStyle = game.earned[k] ? '#fff' : 'rgba(255,255,255,0.55)'; ctx.textAlign = 'center';
+      txt((game.earned[k] ? '✔ ' : '✘ ') + labels[k], VW / 2, VH / 2 - 6 + k * 22, 14);
+    }
+    ctx.fillStyle = '#fff';
+    txt('Score : ' + Math.floor(game.score) + '   •   Temps : ' + fmt(game.time) + (game.newBestScore ? '   🏆 record !' : ''), VW / 2, VH / 2 + 80, 18, 700);
+    ctx.globalAlpha = a * (0.6 + 0.4 * Math.sin(performance.now() / 180));
+    txt(LV + 1 < LEVELS.length ? ((isTouch ? 'Touche' : 'Appuie') + ' pour le niveau suivant →') : 'Tous les niveaux sont finis ! ' + (isTouch ? 'Touche' : 'Appuie') + ' pour le menu', VW / 2, VH / 2 + 118, 17, 700);
     ctx.globalAlpha = 1;
   }
 }
 
+// ================= MENU : NIVEAUX + MODE INFINI =================
+let menuCards = [];
+function drawMenu(t) {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  for (let k = 0; k < 7; k++) drawCloud(((k * 260 + t * 12) % (VW + 300)) - 150, 120 + (k * 137) % Math.max(200, VH - 160), 1);
+  ctx.globalAlpha = 0.35;
+  for (let k = 0; k < 6; k++) drawJetpack((k * 173 + 60) % VW, VH - 40 - ((t * 40 + k * 140) % (VH + 80)), t, k, 'on');
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'center'; ctx.fillStyle = '#000';
+  txt('JETPACK PANIQUE', VW / 2, 50, Math.min(40, VW / 10), 700, '#fff');
+  txt('⭐ ' + totalStars() + ' / ' + LEVELS.length * 3, VW / 2, 76, 15, 700, '#fff');
+  const cols = VW < 520 ? 2 : VW < 900 ? 3 : 5, rows = Math.ceil(LEVELS.length / cols), gap = 10;
+  const cw = Math.min(190, (VW - 24 - (cols - 1) * gap) / cols);
+  const infH = 58, y0 = 92;
+  const ch = Math.max(56, Math.min(100, (VH - y0 - infH - 2 * gap - 14 - (rows - 1) * gap) / rows));
+  const x0 = (VW - (cols * cw + (cols - 1) * gap)) / 2, W = cols * cw + (cols - 1) * gap;
+  menuCards = [];
+  // grand bouton du mode infini, toujours disponible
+  const inf = { x: x0, y: y0, w: W, h: infH, i: INF_ID, ok: true };
+  menuCards.push(inf);
+  ctx.fillStyle = 'rgba(29,78,216,0.9)'; ctx.beginPath(); ctx.roundRect(inf.x, inf.y, inf.w, inf.h, 14); ctx.fill();
+  ctx.textAlign = 'left'; ctx.fillStyle = '#fff'; txt('∞  MODE INFINI', inf.x + 16, inf.y + 37, 22, 700);
+  ctx.textAlign = 'right'; txt('🏆 ' + Math.floor((progress.best[INF_ID] || 0)), inf.x + inf.w - 16, inf.y + 36, 15, 700);
+  LEVELS.forEach((L, i) => {
+    const x = x0 + (i % cols) * (cw + gap), y = y0 + infH + gap + Math.floor(i / cols) * (ch + gap), ok = i < progress.unlocked;
+    menuCards.push({ x, y, w: cw, h: ch, i, ok });
+    ctx.fillStyle = ok ? (i === progress.unlocked - 1 && !progress.stars[i] ? 'rgba(255,159,28,0.92)' : 'rgba(20,24,30,0.82)') : 'rgba(20,24,30,0.35)';
+    ctx.beginPath(); ctx.roundRect(x, y, cw, ch, 14); ctx.fill();
+    ctx.textAlign = 'left'; ctx.fillStyle = ok ? '#fff' : 'rgba(255,255,255,0.6)';
+    txt(String(i + 1), x + 12, y + 30, 24, 700);
+    if (!ok) { ctx.textAlign = 'right'; txt('🔒', x + cw - 10, y + 28, 17); return; }
+    const maxc = Math.floor((cw - 24) / 7.6);
+    const nm = L.name.length > maxc ? L.name.slice(0, maxc - 1) + '…' : L.name;
+    txt(nm, x + 12, y + ch - (ch > 80 ? 32 : 10), 14, 700);
+    const st = progress.stars[i] || 0;
+    for (let k = 0; k < 3; k++) drawStar(x + cw - 50 + k * 18, y + 20, 8, 0, k >= st);
+    if (ch > 80 && progress.best[i]) { ctx.fillStyle = 'rgba(255,255,255,0.75)'; txt('🏆 ' + progress.best[i], x + 12, y + ch - 11, 12); }
+  });
+  roundBtn(muteBtnRect(), muted ? '🔇' : '🔊');
+}
+
 // ================= BOUCLE =================
-restart(-1);
+loadLevel(0); game.state = 'menu';
 let last = performance.now(), acc = 0;
 function frame(now) {
   acc += Math.min(0.1, (now - last) / 1000); last = now;
@@ -702,7 +885,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.__game = { game, get P() { return P; }, get jps() { return jps; }, input, held, restart };
+window.__game = { game, get P() { return P; }, get jps() { return jps; }, input, held, restart, loadLevel, progress, LEVELS, INF_ID };
 })();
 </script>
 </body>
